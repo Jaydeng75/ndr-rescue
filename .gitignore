@@ -4,7 +4,7 @@ __pycache__/
 .env*
 !.env.example
 .vercel
-data/
+/data/
 *.db*
 evals/results/raw/
 .claude/
