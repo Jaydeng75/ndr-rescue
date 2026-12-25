@@ -61,7 +61,8 @@ class TmsClient:
     def __init__(self, api_key: str, http: httpx.AsyncClient, limiter: RateLimiter | None = None,
                  backoff: float = 0.4):
         self.http, self.backoff = http, backoff
-        self.headers = {"Authorization": f"Bearer {api_key}"}
+        # Without a key (creating a sandbox tenant) no header is sent: "Bearer " alone is not valid HTTP.
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.limiter = limiter or RateLimiter(config.TMS_RATE_PER_MIN)
 
     async def request(self, method: str, path: str, *, json: dict | None = None, params: dict | None = None,
@@ -101,6 +102,8 @@ class TmsClient:
                         return r.json()
                     except ValueError:
                         problem = "unreadable answer"
+            except httpx.LocalProtocolError:
+                raise                       # our own malformed request: repeating it cannot help
             except (httpx.TransportError, TimeoutError) as exc:
                 problem = type(exc).__name__
             log.warning("%s %s attempt %d: %s", method, path.split("/")[-1], attempt, problem)

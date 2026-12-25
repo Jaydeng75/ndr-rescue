@@ -30,6 +30,10 @@ def load(which: str) -> list[dict]:
             for i, (lang, reason, turns, gold) in enumerate(chosen, 1)]
 
 
+# Messages that name a weekday or a date only fit the pinned Monday of the offline run.
+CALENDAR = re.compile(r"\d(?:st|nd|rd|th) dec|(?:wednes|thurs)day|budhwar|guruwar|बुधवार|புதன்|today|aaj sha|आज शाम|இன்று மாலை", re.I)
+
+
 def judge(case: dict, ship: dict, replies: list[list[str]], start: date) -> list[str]:
     """Compare the final TMS state and the replies with the gold outcome. Returns what is wrong."""
     gold, action, wrong = case["gold"], case["gold"]["action"], []
@@ -40,7 +44,10 @@ def judge(case: dict, ship: dict, replies: list[list[str]], start: date) -> list
         if happened != (name == action):
             wrong.append(f"{name} {'written but not wanted' if happened else 'missing in the TMS'}")
     if action == "reattempt" and nxt:
-        want = {"date": str(start + timedelta(days=gold["day_offset"])), "slot": gold["slot"]}
+        day = start + timedelta(days=gold["day_offset"])
+        if day.weekday() == 6:       # the TMS refuses Sundays: the agent must offer the nearest working day
+            day += timedelta(days=1 if gold["day_offset"] < 3 else -1)
+        want = {"date": str(day), "slot": gold["slot"]}
         if {k: nxt[k] for k in want} != want:
             wrong.append(f"booked {nxt}, wanted {want}")
     if action == "address_update":
@@ -139,6 +146,7 @@ def report(title: str, results: list[dict], show: int = 40) -> bool:
 
 def main() -> None:
     p = argparse.ArgumentParser()
+    p.add_argument("--only", choices=["samples", "held-out A", "held-out B"])
     p.add_argument("--chaos", action="store_true")
     p.add_argument("--live")
     p.add_argument("--n", type=int, default=40)
@@ -146,11 +154,12 @@ def main() -> None:
     p.add_argument("--tms", default=os.getenv("TMS_BASE_URL") or "https://d2fx6o52qv8n2b.cloudfront.net")
     args = p.parse_args()
     ok = True
-    for which in ("samples", "held-out A", "held-out B"):
+    for which in [args.only] if args.only else ("samples", "held-out A", "held-out B"):
         cases = load(which)
         if args.live:
+            cases = [c for c in cases if c["customer_turns"] and not CALENDAR.search(" ".join(c["customer_turns"]))]
             step = max(1, len(cases) // args.n)
-            results = asyncio.run(live([c for c in cases[::step] if c["customer_turns"]], args.live.rstrip("/"), args.tms, args.workers))
+            results = asyncio.run(live(cases[::step], args.live.rstrip("/"), args.tms, args.workers))
         else:
             results = asyncio.run(offline(cases, args.chaos))
         ok &= report(f"{which}{' (chaos)' if args.chaos else ''}{' (live)' if args.live else ''}", results)

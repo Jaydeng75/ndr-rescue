@@ -30,8 +30,9 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 LLM_MODEL = os.getenv("LLM_MODEL", "")
 LLM_INR_PER_1M_IN = _float("LLM_INR_PER_1M_IN", 0)
 LLM_INR_PER_1M_OUT = _float("LLM_INR_PER_1M_OUT", 0)
-# Assumed price of one business-initiated WhatsApp utility message in India.
-WHATSAPP_INR_PER_TEMPLATE = _float("WHATSAPP_INR_PER_TEMPLATE", 0.15)
+# Assumed price of one WhatsApp message in India: 0.145 plus 18% GST. We charge it for every message we
+# send, although some replies may be free, so the cost per rescue is an upper bound.
+WHATSAPP_INR_PER_MESSAGE = _float("WHATSAPP_INR_PER_MESSAGE", 0.171)
 
 REMINDER_AFTER_MIN = _float("REMINDER_AFTER_MIN", 240)
 HANDOFF_AFTER_MIN = _float("HANDOFF_AFTER_MIN", 120)

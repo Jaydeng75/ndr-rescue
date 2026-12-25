@@ -15,7 +15,9 @@ def compute(sources: list[str]) -> dict:
     rescued = [r for r in contacted if r["rescued"]]
     minutes = [(_t(r["resolved_at"]) - _t(r["created_at"])).total_seconds() / 60 for r in resolved]
     model = sum(r["llm_in"] * config.LLM_INR_PER_1M_IN + r["llm_out"] * config.LLM_INR_PER_1M_OUT for r in contacted) / 1e6
-    messages = sum(r["templates_sent"] for r in contacted) * config.WHATSAPP_INR_PER_TEMPLATE
+    sent = db.one(f"""SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id=m.conv
+                      WHERE m.sender!='customer' AND c.source IN ({marks})""", *sources)["n"]
+    messages = sent * config.WHATSAPP_INR_PER_MESSAGE
     outcomes: dict[str, int] = {}
     for r in contacted:
         name = r["outcome"] or ("waiting for desk" if r["status"] == "desk" else "waiting for customer")

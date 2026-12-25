@@ -133,3 +133,14 @@ def test_no_answer_raises_unavailable(world):
     world.tms.script = ["500"] * 100
     with pytest.raises(TmsUnavailable):
         asyncio.run(world.client.request("GET", "/v1/ndr", params={"awb": "x"}, deadline=0.05))
+
+
+def test_creating_a_tenant_sends_no_empty_bearer_header():
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.headers))
+        return httpx.Response(201, json={"api_key": "new"})
+    client = TmsClient("", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    asyncio.run(client.request("POST", "/v1/sandbox/tenants", json={"name": "x"}, key="k"))
+    assert "authorization" not in seen[0]
