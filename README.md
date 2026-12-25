@@ -4,9 +4,9 @@ When a Dellivery courier cannot hand over a cash-on-delivery parcel, this agent 
 
 Built for India AI Open 2026, Round 2, Forward Deployed Engineer (Build).
 
-- **Live:** @@LIVE@@
+- **Live:** https://ndr-rescue-brown.vercel.app
 - **Try it as a customer:** open the live link and start a chat. Stay silent to see the reminder and the voice call.
-- **Console test login:** user `desk`, password `@@PASSWORD@@` (all data is made up)
+- **Console test login:** user `desk`, password `rescue-671ff3d8` (all data is made up)
 
 More: [discovery note](docs/discovery.md) · [architecture](ARCHITECTURE.md) · [evals](docs/evals.md)
 
@@ -28,14 +28,24 @@ More: [discovery note](docs/discovery.md) · [architecture](ARCHITECTURE.md) · 
 Most customers in the live pilot feed are **simulated**: they replay the client's sample conversations against real sandbox shipments. The console labels them.
 
 ## Run it
+You need Python 3.12 and Postgres.
 ```bash
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
+createdb ndr && createdb ndr_test
 cp .env.example .env            # set DESK_PASSWORD
 set -a && . ./.env && set +a
+python -m app.db                # creates the tables
 uvicorn app.main:app --port 8000
 ```
-Or `docker compose up --build`. With an empty `TMS_API_KEY` the app creates its own sandbox key on first start. All settings are explained in [.env.example](.env.example).
+Or `docker compose up --build`, which brings its own Postgres. With an empty `TMS_API_KEY` the app creates its own sandbox key on first start. All settings are explained in [.env.example](.env.example).
+
+## Deploy it (Vercel and Supabase, free plans)
+1. Create a Supabase project. Run `deploy/supabase_role.sql` as `postgres` with `-v app_password=...`.
+2. Set `DATABASE_URL` to the transaction pooler (port 6543) with user `ndr_app.<project ref>`, then run `python -m app.db`.
+3. In Vercel, set `DATABASE_URL`, `SESSION_SECRET`, `DESK_PASSWORD`, `EVAL_HOOKS`, `PUBLIC_URL`, `PILOT_BATCH` and `SIMULATED_CUSTOMERS`, then `vercel deploy --prod`.
+4. Run `deploy/supabase.sql` as `postgres`. It makes Supabase call `/api/jobs/tick` every minute. The secret is
+   `python -c "from app import auth; print(auth.sign('tick'))"` with the same `SESSION_SECRET`.
 
 ## Test it
 ```bash

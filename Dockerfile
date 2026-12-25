@@ -5,9 +5,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app app
 COPY web web
 COPY evals evals
-RUN useradd -r app && mkdir data && chown app data
+RUN useradd -r app
 USER app
 EXPOSE 8000
 HEALTHCHECK CMD python -c "import urllib.request as u; u.urlopen('http://localhost:8000/healthz', timeout=3)"
-# One worker on purpose: locks, rate limits and jobs live in this process. See ARCHITECTURE.md.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["sh", "-c", "python -m app.db && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

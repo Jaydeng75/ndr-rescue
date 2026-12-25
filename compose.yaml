@@ -1,8 +1,14 @@
 services:
+  db:
+    image: postgres:17-alpine
+    environment: {POSTGRES_DB: ndr, POSTGRES_USER: ndr, POSTGRES_PASSWORD: ndr}
+    volumes: ["ndr-data:/var/lib/postgresql/data"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "ndr"], interval: 2s, retries: 20}
   app:
     build: .
     env_file: .env
-    volumes: ["ndr-data:/srv/data"]
+    environment: {DATABASE_URL: "postgresql://ndr:ndr@db/ndr"}
+    depends_on: {db: {condition: service_healthy}}
     ports: ["127.0.0.1:8000:8000"]
     restart: unless-stopped
 volumes:

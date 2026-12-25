@@ -1,20 +1,22 @@
 # Architecture
 
-One Python process (FastAPI), one SQLite file, three static pages. No build step.
+A FastAPI app on Vercel, Postgres on Supabase, three static pages. No build step. Vercel may run several copies at once and stops them between requests, so everything the copies must agree on is in Postgres.
 
 ```mermaid
 flowchart LR
   TMS[(TMS sandbox)]
-  subgraph App
-    W[worker.py<br/>feed sync, reminders, calls]
+  Cron[Supabase scheduler<br/>every minute]
+  subgraph App [Vercel, any number of copies]
+    W[worker.py<br/>short ticks: feed, reminders, calls]
     A[agent.py<br/>state machine]
     N[nlu.py<br/>rules, 4 languages]
     L[llm.py<br/>masked second reader]
     R[replies.py<br/>fixed sentences]
     O[outbox.py<br/>saved writes]
     C[tms.py<br/>rate limit, retries]
-    DB[(SQLite)]
   end
+  DB[(Postgres<br/>data, locks, rate limit)]
+  Cron --> W
   Chat[Customer chat and voice call] <--> A
   Eval[Test hooks] <--> A
   Desk[Ops console] <--> A
@@ -28,7 +30,7 @@ flowchart LR
 ```
 
 ## One customer message, step by step
-1. `on_message` takes the lock for this shipment, so two quick replies cannot both act.
+1. `on_message` takes the lock for this shipment, so two quick replies cannot both act, even on two copies of the app.
 2. `nlu.read` turns the text into a `Reading`: day, slot, address parts, yes, no, STOP, anger, bargaining and so on.
 3. If the rules found nothing and a model is configured, `llm.read` sorts a **masked** copy into one of 13 intents.
 4. `respond` merges the reading into the plan (`draft`) and asks for the next missing part, or shows the whole plan.
@@ -43,6 +45,14 @@ The sandbox sometimes does the work and loses its answer. A plain retry would th
 - A row leaves `pending` only on a clear answer: done, refused, or cancelled by STOP.
 - A new decision gets a new key. A key built from the content would fail here: evening, then morning, then evening again would look like a repeat of the first.
 - Booking the slot that is already booked writes nothing. One change is allowed, a second goes to the desk.
+
+## Many copies, no memory of their own
+| Need | How (`app/shared.py`, `app/worker.py`) |
+|---|---|
+| One message at a time per shipment | A row in `locks` with a 20 second lease, renewed every 5 seconds. If a copy crashes, the lease runs out and the next one continues. Even then a write is safe, because its key is in the outbox |
+| 28 TMS calls a minute per key | A row per key in `rate_limits`. One `UPDATE` checks and counts, so two copies cannot both take the last place. The database's clock decides |
+| Background work | The scheduler calls `/api/jobs/tick` every minute, and every 10 seconds while a write is waiting. A tick reads at most 8 pages and saves its place, so it can be cut off anywhere |
+| Nobody forgotten | New customers are found by asking the database who has no conversation yet, not from a list in memory |
 
 ## What we learned from the sandbox
 | Behaviour | What we do |
@@ -66,6 +76,7 @@ The sandbox sometimes does the work and loses its answer. A plain retry would th
 | `opt_outs` | Hashed phone numbers that said STOP |
 | `pincodes` | Pincode answers, kept for a day |
 | `brands` | Tone, languages, allowed actions, voice call |
+| `locks`, `rate_limits`, `job_state` | What the copies share: who holds a shipment, calls made, where the jobs stopped |
 
 ## Trade-offs
 | Choice | Why | Cost |
@@ -73,14 +84,16 @@ The sandbox sometimes does the work and loses its answer. A plain retry would th
 | Rules first, model second | STOP must always work, addresses must stay here, and it is free and instant | New phrasings need new rules. The held-out eval sets measure this |
 | Fixed replies, not generated ones | A template cannot promise a refund or invent a delivery date | Less natural small talk |
 | Always confirm before writing | A wrong re-attempt costs a courier trip | One extra message |
-| SQLite and one process | Simple to run and explain; locks and rate limits can live in memory | One machine. For all 2,000 brands: Postgres, a job queue, and the limiter in Redis |
-| Polling plus webhook | The webhook drops events, so it is only a hint | New NDRs take up to a minute |
+| Vercel and Postgres, no server of our own | Nothing to keep running or patch; copies are added by themselves | Locks and limits cost a database round trip each, and jobs run once a minute. For all 2,000 brands: a real job queue, one feed worker per key, and the limiter in Redis |
+| Polling plus webhook | The webhook drops events, so it is only a hint | New NDRs can take about a minute |
 | 28 calls a minute, 10 kept free for customers | A bulk sync must not slow a chat | The first sync of 2,000 NDRs takes over two minutes |
 | Voice call in the browser with keypad answers | Works live without a telephone provider, and no speech goes to a third party | It is a demonstration of the flow, not a phone call |
 
 ## Security
 - Console: password login, signed cookie (HttpOnly, SameSite=Strict), login attempts limited.
+- The app has its own database role and a schema that Supabase's public API does not expose.
+- The scheduler's address needs a secret header.
 - Chat links contain 128 random bits. Test-hook conversations cannot be opened as chats.
 - Phone numbers are masked in the console, and every log line passes through a masking filter.
 - The webhook address holds a secret, and its content is never trusted: we read the NDR from the TMS ourselves.
-- Known limits: TMS keys are stored in plain text in the database file, and masking cannot recognise an unknown person's name.
+- Known limits: TMS keys are stored in plain text in the database, and masking cannot recognise an unknown person's name.
