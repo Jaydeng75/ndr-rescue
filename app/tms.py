@@ -3,8 +3,6 @@ import asyncio
 import logging
 import random
 import time
-from collections import deque
-from typing import AsyncIterator
 
 import httpx
 
@@ -27,43 +25,23 @@ class TmsUnavailable(Exception):
     """No usable answer before the deadline. For a write, the outcome is unknown."""
 
 
-class RateLimiter:
-    """At most `limit` calls in any 60 seconds, for one API key.
-
-    Background work leaves `reserve` calls free, so a bulk sync never makes a customer wait.
-    """
-
-    def __init__(self, limit: int, reserve: int = 10, period: float = 60.0):
-        self.limit, self.reserve, self.period = limit, min(reserve, limit - 1), period
-        self.sent: deque[float] = deque()
-        self.blocked_until = 0.0
+class NoLimit:
+    """For calls without an API key, and for tests."""
 
     async def wait(self, background: bool = False) -> None:
-        allowed = self.limit - self.reserve if background else self.limit
-        while True:
-            now = time.monotonic()
-            while self.sent and now - self.sent[0] >= self.period:
-                self.sent.popleft()
-            if now < self.blocked_until:
-                await asyncio.sleep(self.blocked_until - now)
-            elif len(self.sent) < allowed:
-                self.sent.append(now)
-                return
-            else:
-                oldest_blocking = self.sent[len(self.sent) - allowed]
-                await asyncio.sleep(max(0.02, self.period - (now - oldest_blocking)))
+        pass
 
     def pause(self, seconds: float) -> None:
-        self.blocked_until = max(self.blocked_until, time.monotonic() + seconds)
+        pass
 
 
 class TmsClient:
-    def __init__(self, api_key: str, http: httpx.AsyncClient, limiter: RateLimiter | None = None,
+    def __init__(self, api_key: str, http: httpx.AsyncClient, limiter=None,
                  backoff: float = 0.4):
         self.http, self.backoff = http, backoff
         # Without a key (creating a sandbox tenant) no header is sent: "Bearer " alone is not valid HTTP.
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        self.limiter = limiter or RateLimiter(config.TMS_RATE_PER_MIN)
+        self.limiter = limiter or NoLimit()
 
     async def request(self, method: str, path: str, *, json: dict | None = None, params: dict | None = None,
                       key: str | None = None, deadline: float = 40.0, background: bool = False,
@@ -123,29 +101,25 @@ class TmsClient:
         return await self.request("GET", "/v1/ndr", background=True,
                                   params={"status": "open", "page": page, "per_page": PER_PAGE}, **options)
 
-    async def iter_open_ndrs(self) -> AsyncIterator[dict]:
-        """Every open NDR. NDRs that close during the walk pull later ones forward a page, so we step
-        back one page whenever the total shrank. Callers see repeats and must ignore known AWBs."""
-        page, total = 1, None
-        while page:
-            body = await self.ndr_page(page)
-            for event in body["data"]:
-                yield event
-            if total is not None and body["total"] < total and page > 1:
-                previous = await self.ndr_page(page - 1)
-                for event in previous["data"]:
-                    yield event
-            total = body["total"]
-            page = body.get("next_page")
+    async def open_ndrs_step(self, page: int, total: int | None) -> tuple[list[dict], int | None, int]:
+        """One page of the walk over all open NDRs: (events, next page, total). NDRs that close during the
+        walk pull later ones forward a page, so we also reread the page before whenever the total shrank.
+        Callers see repeats and must ignore known AWBs."""
+        body = await self.ndr_page(page)
+        events = list(body["data"])
+        if total is not None and body["total"] < total and page > 1:
+            events += (await self.ndr_page(page - 1))["data"]
+        return events, body.get("next_page"), body["total"]
 
-    async def newest_open_ndrs(self, known) -> list[dict]:
-        """New NDRs are added at the end of the feed: read backwards until a page holds nothing new."""
+    async def newest_open_ndrs(self, unknown) -> list[dict]:
+        """New NDRs are added at the end of the feed: read backwards until a page holds nothing new.
+        `unknown` takes a list of events and returns those we do not have yet."""
         first = await self.ndr_page(1)
         page = max(1, -(-first["total"] // PER_PAGE))
         found: list[dict] = []
         while page >= 1:
             body = first if page == 1 else await self.ndr_page(page)
-            fresh = [e for e in body["data"] if not known(e["awb"])]
+            fresh = unknown(body["data"])
             found += fresh
             if not fresh and body["data"]:
                 break

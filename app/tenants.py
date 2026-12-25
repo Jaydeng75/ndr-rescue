@@ -3,7 +3,7 @@ import hashlib
 
 import httpx
 
-from . import config, db
+from . import config, db, shared
 from .tms import TmsClient
 
 http: httpx.AsyncClient | None = None
@@ -13,14 +13,14 @@ _clients: dict[str, TmsClient] = {}
 def register(api_key: str, kind: str) -> str:
     """Save a key and return its tenant id. The same key always gives the same id."""
     tenant = kind[0] + hashlib.sha256(api_key.encode()).hexdigest()[:15]
-    db.execute("INSERT OR IGNORE INTO tenants VALUES(?,?,?,?)", tenant, kind, api_key, db.stamp())
+    db.insert("tenants", id=tenant, kind=kind, api_key=api_key, created_at=db.stamp())
     return tenant
 
 
 def client(tenant: str) -> TmsClient:
     if tenant not in _clients:
         row = db.one("SELECT api_key FROM tenants WHERE id=?", tenant)
-        _clients[tenant] = TmsClient(row["api_key"], http)
+        _clients[tenant] = TmsClient(row["api_key"], http, shared.RateLimiter(tenant, config.TMS_RATE_PER_MIN))
     return _clients[tenant]
 
 

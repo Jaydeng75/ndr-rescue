@@ -13,10 +13,9 @@ booked" is only said after the TMS accepted it.
 import asyncio
 import json
 import secrets
-from collections import defaultdict
 from datetime import date, timedelta
 
-from . import brands, config, db, llm, nlu, outbox, privacy, replies, tenants
+from . import brands, config, db, llm, nlu, outbox, privacy, replies, shared, tenants
 from .tms import TmsError, TmsUnavailable
 
 MAX_DAYS_AHEAD = 3
@@ -28,12 +27,9 @@ TAMIL_CITIES, HINDI_CITIES = {"Chennai", "Coimbatore"}, {"Delhi", "Lucknow", "Pa
 ADDRESS_PARTS = ("line1", "landmark", "pincode")
 MAX_MISSES = 3
 
-_locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
-
-
-def lock(conv: dict) -> asyncio.Lock:
+def lock(conv: dict, wait: bool = True):
     """One message at a time per shipment, so two quick "yes" replies cannot both book."""
-    return _locks[(conv["tenant"], conv["awb"])]
+    return shared.hold(f"{conv['tenant']}:{conv['awb']}", wait)
 
 
 # --- small helpers ------------------------------------------------------------------------------------
@@ -122,13 +118,12 @@ def booked_when(ship: dict, lang: str) -> str:
 def save_shipment(tenant: str, ndr: dict, state: dict | None = None) -> bool:
     """Store an NDR event. Returns True when it is new."""
     c, a, item = ndr.get("customer") or {}, ndr.get("address") or {}, (ndr.get("items") or [{}])[0]
-    new = db.one("SELECT 1 FROM shipments WHERE tenant=? AND awb=?", tenant, ndr["awb"]) is None
-    if new:
-        db.insert("shipments", tenant=tenant, awb=ndr["awb"], ndr_id=ndr.get("ndr_id"), brand=ndr.get("brand"),
+    new = db.insert("shipments", tenant=tenant, awb=ndr["awb"], ndr_id=ndr.get("ndr_id"), brand=ndr.get("brand"),
                   reason=ndr.get("reason_code"), remark=ndr.get("courier_remark"), attempt_no=ndr.get("attempt_no"),
                   attempted_at=ndr.get("attempted_at"), payment_mode=ndr.get("payment_mode"), cod_amount=ndr.get("cod_amount"),
                   name=c.get("name"), phone=c.get("phone"), pref_lang=c.get("preferred_language"), line1=a.get("line1"),
                   city=a.get("city"), pincode=a.get("pincode"), item=item.get("name") or "parcel", first_seen=db.stamp())
+    if new:
         db.log_event(tenant, ndr["awb"], "NDR_RECEIVED", ndr.get("reason_code") or "")
     if state:
         outbox.apply_answer(tenant, ndr["awb"], state)
@@ -429,7 +424,8 @@ async def serviceable(conv: dict, pincode: str) -> bool:
     except TmsError:
         return False
     ok = bool(answer.get("valid") and answer.get("serviceable"))
-    db.execute("INSERT OR REPLACE INTO pincodes VALUES(?,?,?)", pincode, int(ok), db.stamp())
+    db.execute("""INSERT INTO pincodes VALUES(?,?,?) ON CONFLICT(pincode) DO UPDATE
+                  SET serviceable=excluded.serviceable, checked_at=excluded.checked_at""", pincode, int(ok), db.stamp())
     event(conv, "PINCODE_CHECKED", f"{pincode}: {'served' if ok else 'not served'}")
     return ok
 
@@ -550,7 +546,7 @@ async def opt_out(conv: dict, ship: dict, deadline: float, store: bool = True) -
     """STOP. Block the customer on our side first, so it holds even while the TMS is down."""
     db.update("shipments", {"tenant": conv["tenant"], "awb": conv["awb"]}, opted_out=1)
     if ship["phone"]:
-        db.execute("INSERT OR IGNORE INTO opt_outs VALUES(?,?,?)", conv["tenant"], privacy.phone_hash(ship["phone"]), db.stamp())
+        db.insert("opt_outs", tenant=conv["tenant"], phone_hash=privacy.phone_hash(ship["phone"]), at=db.stamp())
     db.execute("UPDATE writes SET status='cancelled', done_at=? WHERE conv=? AND status='pending'", db.stamp(), conv["id"])
     save(conv, state="done", status="closed", outcome="opt_out", rescued=0, controller="agent", draft={}, call_state=None,
          resolved_at=db.stamp())

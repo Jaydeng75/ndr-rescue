@@ -11,11 +11,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, auth, brands, config, db, metrics, privacy, tenants, worker
+from . import agent, auth, brands, config, db, metrics, privacy, shared, tenants, worker
 from .tms import TmsError, TmsUnavailable
 
 WEB = Path(__file__).parent.parent / "web"
 WEBHOOK_SECRET = auth.sign("webhook")[:32]
+TICK_SECRET = auth.sign("tick")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 for handler in logging.getLogger().handlers:
@@ -30,9 +31,7 @@ async def lifespan(_: FastAPI):
     async with httpx.AsyncClient(limits=httpx.Limits(max_connections=50)) as http:
         tenants.http = http
         if config.BACKGROUND_JOBS:
-            tasks = [asyncio.create_task(worker.run_pilot(WEBHOOK_SECRET)),
-                     asyncio.create_task(worker.forever("writes", worker.TICK_SECONDS, worker.retry_writes)),
-                     asyncio.create_task(worker.forever("follow-up", worker.TICK_SECONDS, worker.follow_up))]
+            tasks = [asyncio.create_task(worker.loop())]
         yield
         for task in tasks:
             task.cancel()
@@ -57,13 +56,16 @@ async def security_headers(request: Request, call_next):
 
 
 def caller(request: Request) -> str:
+    """Vercel sets this header itself and drops whatever the visitor sent under that name."""
+    if config.ON_VERCEL:
+        return request.headers.get("x-real-ip", "?")
     return request.client.host if request.client else "?"
 
 
 @app.get("/healthz")
 def healthz():
     pending = db.one("SELECT COUNT(*) AS n FROM writes WHERE status='pending'")["n"]
-    return {"ok": True, "pending_writes": pending, "last_sync": next(iter(worker.last_sync.values()), None)}
+    return {"ok": True, "pending_writes": pending, "last_sync": db.get_state("last_sync") or db.get_state("synced_at")}
 
 
 # --- test hooks ---------------------------------------------------------------------------------------------
@@ -105,7 +107,8 @@ async def open_shipment(tenant: str, awb: str) -> None:
 async def eval_start(body: EvalStart):
     tenant = tenants.register(body.tms_api_key, "eval")
     await open_shipment(tenant, body.awb)
-    conv, texts = agent.start(tenant, body.awb, "eval")
+    async with shared.hold(f"{tenant}:{body.awb}"):
+        conv, texts = agent.start(tenant, body.awb, "eval")
     return {"conversation_id": conv["id"], "messages": as_messages(texts)}
 
 
@@ -132,10 +135,22 @@ async def tms_webhook(secret: str, body: dict = Body(...)):
     return {"ok": True}
 
 
+# --- scheduled jobs -----------------------------------------------------------------------------------------
+
+@app.post("/api/jobs/tick")
+async def jobs_tick(request: Request):
+    """Called by the scheduler once a minute, and every 10 seconds while a write is waiting."""
+    given = request.headers.get("authorization", "")
+    if not secrets.compare_digest(given.encode(), f"Bearer {TICK_SECRET}".encode()):
+        raise HTTPException(404)
+    await worker.register_webhook(WEBHOOK_SECRET)
+    return await worker.tick()
+
+
 # --- customer chat --------------------------------------------------------------------------------------------
 
-chat_throttle = auth.Throttle(30, 60)
-demo_throttle = auth.Throttle(6, 300)
+chat_throttle = auth.Throttle("chat", 30, 60)
+demo_throttle = auth.Throttle("demo", 6, 300)
 REASONS = ("CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY")
 
 
@@ -213,7 +228,7 @@ async def chat_call(conv_id: str, request: Request, action: str = Body(embed=Tru
 
 # --- ops console --------------------------------------------------------------------------------------------
 
-login_throttle = auth.Throttle(10, 300)
+login_throttle = auth.Throttle("login", 10, 300)
 SOURCES = {"live": ["pilot", "simulated", "demo"], "pilot": ["pilot", "simulated"], "demo": ["demo"], "eval": ["eval"]}
 desk = [Depends(auth.require_desk)]
 
@@ -243,7 +258,7 @@ def desk_list(source: str = "live", status: str = "", reason: str = "", brand: s
             where.append(f"{column}=?")
             args.append(value)
     if q:
-        where.append("(s.awb LIKE ? OR s.name LIKE ? OR s.city LIKE ?)")
+        where.append("(s.awb ILIKE ? OR s.name ILIKE ? OR s.city ILIKE ?)")
         args += [f"%{q}%"] * 3
     rows = db.all(f"""SELECT c.id, c.awb, c.source, c.lang, c.status, c.controller, c.outcome, c.rescued, c.created_at,
                       c.last_customer_at, c.resolved_at, c.handoff_reason, s.brand, s.reason, s.name, s.city, s.attempt_no, s.attempted_at,
@@ -260,7 +275,7 @@ def desk_metrics(source: str = "live"):
                         WHERE NOT EXISTS(SELECT 1 FROM conversations c WHERE c.tenant=s.tenant AND c.awb=s.awb)""")["n"]
     return {**metrics.compute(SOURCES.get(source, SOURCES["live"])), "backlog": backlog,
             "pending_writes": db.one("SELECT COUNT(*) AS n FROM writes WHERE status='pending'")["n"],
-            "last_sync": next(iter(worker.last_sync.values()), None)}
+            "last_sync": db.get_state("last_sync") or db.get_state("synced_at")}
 
 
 def conversation(conv_id: str) -> dict:

@@ -43,8 +43,10 @@ DEMO_HANDOFF_MIN = _float("DEMO_HANDOFF_MIN", 1.5)
 PILOT_BATCH = _int("PILOT_BATCH", 200)
 SIMULATED_CUSTOMERS = _int("SIMULATED_CUSTOMERS", 0)
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
-DB_PATH = os.getenv("DB_PATH") or "data/ndr.db"
-BACKGROUND_JOBS = os.getenv("BACKGROUND_JOBS", "1") == "1"
+DATABASE_URL = os.getenv("DATABASE_URL") or "postgresql://localhost/ndr"
+# On Vercel nothing runs between requests, so a scheduler calls /api/jobs/tick instead of our own loop.
+ON_VERCEL = bool(os.getenv("VERCEL"))
+BACKGROUND_JOBS = os.getenv("BACKGROUND_JOBS", "0" if ON_VERCEL else "1") == "1"
 
 
 def now() -> datetime:

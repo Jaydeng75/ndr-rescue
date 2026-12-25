@@ -5,7 +5,7 @@ import time
 
 from fastapi import HTTPException, Request
 
-from . import config
+from . import config, shared
 
 COOKIE, HOURS = "desk", 12
 
@@ -33,17 +33,11 @@ def require_desk(request: Request) -> None:
 
 
 class Throttle:
-    """At most `limit` calls per `seconds` for each caller."""
+    """At most `limit` calls per `seconds` for each caller. Callers are stored as a keyed hash."""
 
-    def __init__(self, limit: int, seconds: float):
-        self.limit, self.seconds = limit, seconds
-        self.calls: dict[str, list[float]] = {}
+    def __init__(self, name: str, limit: int, seconds: float):
+        self.name, self.limit, self.seconds = name, limit, seconds
 
     def check(self, who: str) -> None:
-        now = time.time()
-        recent = [t for t in self.calls.get(who, []) if now - t < self.seconds]
-        if len(recent) >= self.limit:
+        if not shared.take(f"{self.name}:{sign(who)[:24]}", self.limit, self.seconds):
             raise HTTPException(429, "Too many requests, please wait a moment")
-        self.calls[who] = [*recent, now]
-        if len(self.calls) > 5000:
-            self.calls = {k: v for k, v in self.calls.items() if now - v[-1] < self.seconds}

@@ -1,9 +1,12 @@
 """An in-memory TMS that behaves like the sandbox, including its bad days."""
 import json
+import os
 import random
 from datetime import date, timedelta
 
 import httpx
+
+from app import db
 
 SERVED = {"560038", "400021", "110016", "411021", "226010", "500032", "600020", "641012", "800012", "302015", "400013"}
 
@@ -96,3 +99,14 @@ class FakeTms:
 
 def refuse(status: int, code: str) -> httpx.Response:
     return httpx.Response(status, json={"error": {"code": code, "message": code}})
+
+
+def fresh_database() -> None:
+    """Empty the test database. Refuses any database that is not clearly for tests."""
+    url = os.getenv("TEST_DATABASE_URL") or "postgresql://localhost/ndr_test"
+    assert url.split("?")[0].endswith("_test"), "the test database name must end in _test"
+    if db._url != url:
+        db.connect(url)
+        db.create_tables()
+    names = [r["tablename"] for r in db.all("SELECT tablename FROM pg_tables WHERE schemaname=current_schema()")]
+    db.execute("TRUNCATE " + ",".join(names) + " RESTART IDENTITY")

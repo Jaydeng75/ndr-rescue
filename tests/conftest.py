@@ -5,8 +5,8 @@ import httpx
 import pytest
 
 from app import agent, config, db, tenants
-from app.tms import RateLimiter, TmsClient
-from tests.fake_tms import FakeTms
+from app.tms import NoLimit, TmsClient
+from tests.fake_tms import FakeTms, fresh_database
 
 MONDAY = datetime(2026, 12, 21, 9, 0, tzinfo=config.IST)
 FRIDAY = datetime(2026, 12, 25, 9, 0, tzinfo=config.IST)
@@ -17,13 +17,13 @@ class World:
 
     def __init__(self, now=MONDAY, kind="eval"):
         self.set_time(now)
-        db.connect(":memory:")
+        fresh_database()
         tenants.reset()
         self.tms = FakeTms(now.date())
         self.http = httpx.AsyncClient(transport=httpx.MockTransport(self.tms))
         tenants.http = self.http
         self.tenant = tenants.register("key", kind)
-        self.client = tenants._clients[self.tenant] = TmsClient("key", self.http, RateLimiter(10**6), backoff=0.001)
+        self.client = tenants._clients[self.tenant] = TmsClient("key", self.http, NoLimit(), backoff=0.001)
 
     def set_time(self, now):
         config.now = lambda: now

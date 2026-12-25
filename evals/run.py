@@ -66,18 +66,18 @@ def judge(case: dict, ship: dict, replies: list[list[str]], start: date) -> list
 
 
 async def offline(cases: list[dict], chaos: bool) -> list[dict]:
-    from app import agent, config, db, tenants
-    from app.tms import RateLimiter, TmsClient
-    from tests.fake_tms import FakeTms
+    from app import agent, config, tenants
+    from app.tms import NoLimit, TmsClient
+    from tests.fake_tms import FakeTms, fresh_database
     config.now = lambda: MONDAY.replace(tzinfo=config.IST)
-    db.connect(":memory:")
+    fresh_database()
     fake = FakeTms(MONDAY.date(), fail=0.2 if chaos else 0, lose=0.3 if chaos else 0)
     results = []
     async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as http:
         tenants.reset()
         tenants.http = http
         tenant = tenants.register("eval-key", "eval")
-        tenants._clients[tenant] = TmsClient("eval-key", http, RateLimiter(10**6), backoff=0.001)
+        tenants._clients[tenant] = TmsClient("eval-key", http, NoLimit(), backoff=0.001)
         for case in cases:
             awb = fake.add(case["conversation_id"], case["reason_code"], city=case["city"])
             agent.save_shipment(tenant, fake.ndrs[-1])
