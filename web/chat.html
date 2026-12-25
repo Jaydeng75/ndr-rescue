@@ -4,7 +4,7 @@
 header{background:var(--brand);color:var(--brand-ink);padding:12px 16px;display:flex;gap:12px;align-items:center}header img{width:36px;height:36px;border-radius:50%;background:#fff3}header b{display:block}header span{font-size:13px;opacity:.85}
 #log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}.agent,.desk{align-self:flex-start;background:var(--card)}.customer{align-self:flex-end;background:var(--bubble)}
 form{display:flex;gap:8px;padding:10px;background:var(--card);border-top:1px solid var(--line)}form input{flex:1;border-radius:20px;padding:8px 16px;min-width:0}form button{border-radius:20px}
-#note{padding:6px 16px;text-align:center}#call{position:fixed;inset:0;background:#07251cf2;color:#fff;display:grid;place-items:center;padding:24px;text-align:center}#call>div{display:grid;gap:18px;max-width:340px;width:100%}
+#note{padding:6px 16px;text-align:center}#call{position:fixed;inset:0;background:#07251c;color:#fff;display:grid;place-items:center;padding:24px;text-align:center}#call>div{display:grid;gap:18px;max-width:340px;width:100%}
 .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.keys button,#call button{background:#ffffff1f;border-color:#ffffff40;color:#fff;min-height:52px;font-size:18px}#call .answer{background:#2fb574}#call .end{background:#c93a30}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}#said{white-space:pre-wrap;font-size:16px;max-height:40vh;overflow:auto}</style></head>
 <body><div class="app"><header><img src="/static/icon.svg" alt=""><div><b>Dellivery</b><span id="sub">Delivery assistant</span></div></header>
 <div id="log" role="log" aria-live="polite"></div><p id="note" class="small muted" role="status"></p>
