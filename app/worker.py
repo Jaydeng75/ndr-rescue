@@ -85,7 +85,7 @@ async def follow_up() -> None:
     """No reply: one reminder, then (if the brand allows it) one call, then the desk."""
     rows = db.all("""SELECT id, source, last_agent_at, reminder_at, call_at, awb, tenant FROM conversations
                      WHERE status='open' AND controller='agent' AND state!='saving' AND source!='eval'
-                     AND (last_customer_at IS NULL OR last_customer_at < last_agent_at)""")
+                     AND (SELECT sender FROM messages m WHERE m.conv=conversations.id ORDER BY m.id DESC LIMIT 1)!='customer'""")
     for row in rows:
         demo = row["source"] == "demo"
         remind_after = config.DEMO_REMINDER_MIN if demo else config.REMINDER_AFTER_MIN

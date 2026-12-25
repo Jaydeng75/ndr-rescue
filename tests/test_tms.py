@@ -144,3 +144,18 @@ def test_creating_a_tenant_sends_no_empty_bearer_header():
     client = TmsClient("", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     asyncio.run(client.request("POST", "/v1/sandbox/tenants", json={"name": "x"}, key="k"))
     assert "authorization" not in seen[0]
+
+
+def test_bulk_sync_survives_waiting_for_the_rate_limit(world):
+    """Queueing longer than the deadline must not fail the sync, or it would start over forever."""
+    for i in range(300):
+        world.tms.add(f"P{i:03}")
+    world.client.limiter = RateLimiter(3, reserve=1, period=0.15)
+
+    async def walk():
+        page, seen = 1, 0
+        while page:
+            body = await world.client.ndr_page(page, deadline=0.1)
+            seen, page = seen + len(body["data"]), body["next_page"]
+        return seen
+    assert asyncio.run(walk()) == 300

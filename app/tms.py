@@ -83,8 +83,13 @@ class TmsClient:
             attempt += 1
             pause = 0.0
             try:
-                async with asyncio.timeout(max(0.05, stop_at - time.monotonic())):
+                if background:              # queueing behind the rate limit is not the TMS being slow
+                    waiting_since = time.monotonic()
                     await self.limiter.wait(background)
+                    stop_at += time.monotonic() - waiting_since
+                async with asyncio.timeout(max(0.05, stop_at - time.monotonic())):
+                    if not background:
+                        await self.limiter.wait()
                     r = await self.http.request(method, config.TMS_BASE_URL + path, json=json, params=params,
                                                 headers=headers, timeout=httpx.Timeout(10, connect=5))
                 if r.status_code == 429:

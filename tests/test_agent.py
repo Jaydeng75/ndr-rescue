@@ -202,3 +202,21 @@ def test_every_reply_exists_in_all_languages():
     for key, langs in replies.T.items():
         assert set(langs) == set(brands.LANGS), key
         assert len({frozenset(re.findall(r"{(\w+)}", t)) for t in langs.values()}) == 1, key
+
+
+def test_silence_leads_to_reminder_call_and_desk(world):
+    """The whole no-reply path on the worker's clock, also when the customer went silent half way."""
+    import asyncio
+    from datetime import timedelta
+    from app import worker
+    world.open()
+    db.update("conversations", {"id": world.conv["id"]}, source="pilot")
+    world.say("tomorrow evening")                      # then nothing more; the clock has not moved at all
+    steps = []
+    for minutes in (239, 241, 300, 362, 364):
+        world.set_time(MONDAY + timedelta(minutes=minutes))
+        asyncio.run(worker.follow_up())
+        c = world.now_conv
+        steps.append((bool(c["reminder_at"]), c["call_state"], c["status"]))
+    assert steps == [(False, None, "open"), (True, None, "open"), (True, None, "open"), (True, "ringing", "open"), (True, "missed", "desk")]
+    assert world.tms.applied == []
