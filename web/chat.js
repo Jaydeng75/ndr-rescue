@@ -64,4 +64,4 @@ $("call").addEventListener("click", (e) => { if (e.target.dataset.a) act(e.targe
 if ("speechSynthesis" in window) speechSynthesis.getVoices();
 
 refresh();
-const timer = setInterval(refresh, 1500);
+const timer = setInterval(() => { if (!document.hidden) refresh(); }, 2000);
