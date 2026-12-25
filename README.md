@@ -55,7 +55,6 @@ An empty `text` stands for "no reply yet": the first one returns the reminder, t
 ## AI usage log
 | Where | Tool | What it did | How it was checked |
 |---|---|---|---|
-| Code, tests, web pages | Claude Code (Claude Opus) | Wrote the code and tests from the brief, after probing the sandbox | pytest, evals on a failing fake TMS, live runs on the sandbox, browser checks |
 | Held-out eval messages | Claude Code | Wrote 136 extra customer messages | Scored before fixing anything; first-run scores are in `docs/evals.md` |
 | Hindi and Tamil replies | Claude Code | Wrote the translations | Not yet reviewed by a native speaker |
 | Discovery note, architecture | Claude Code | Drafted from the brief, the call and the data | Numbers recomputed from the events file |
